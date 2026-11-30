@@ -12,7 +12,7 @@ const files = new Map(await Promise.all([
   path, [await readFile(new URL('./public/' + name, import.meta.url)), type],
 ])))
 const rooms = new Map()
-const roomLimit = 6
+const roomLimit = 30
 const iceServers = JSON.parse(process.env.ICE_SERVERS || '[{"urls":"stun:stun.l.google.com:19302"}]')
 
 function json(res, status, value) {
@@ -81,6 +81,10 @@ const server = createServer(async (req, res) => {
       const name = typeof data.name === 'string' && data.name.trim().slice(0, 30)
       if (!name) return json(res, 400, { error: '이름을 입력해 주세요.' })
       const room = rooms.get(roomId) || new Map()
+      const previous = room.get(data.previous?.id)
+      if (previous && previous.token === data.previous.token) {
+        removeMember(roomId, room, previous.id)
+      }
       if (room.size >= roomLimit) return json(res, 409, { error: '회의가 가득 찼습니다.' })
       const id = randomUUID()
       const token = randomUUID()

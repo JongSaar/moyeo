@@ -28,21 +28,27 @@ function tile(profile, local = false) {
   const video = document.createElement('video')
   const avatar = document.createElement('span')
   const label = document.createElement('span')
+  const speaking = document.createElement('span')
   root.className = 'tile'
   avatar.className = 'avatar'
   label.className = 'tile-label'
+  speaking.className = 'speaking-label'
+  speaking.textContent = '말하는 중'
+  speaking.hidden = true
   video.autoplay = true
   video.playsInline = true
-  video.muted = local
+  video.muted = true
   video.addEventListener('click', () => video.play().catch(() => {}))
-  root.append(avatar, video, label)
+  root.append(avatar, video, label, speaking)
   $('tiles').append(root)
-  const view = { root, video, avatar, label, local }
+  const view = { root, video, avatar, label, speaking, local }
   updateTile(view, profile)
   return view
 }
 
 function updateTile(view, profile) {
+  view.hasAudio = !!profile.audio
+  if (!view.hasAudio) setSpeaking(view, false)
   view.avatar.textContent = Array.from(profile.name)[0]
   view.label.textContent = profile.name + (view.local ? ' (나)' : '') +
     (profile.audio ? '' : ' · 음소거') + (profile.sharing ? ' · 화면 공유' : '')
@@ -70,13 +76,18 @@ async function listen(session) {
   while (meeting === session) {
     try {
       if (!session.token) {
-        const response = await request(session, { type: 'join', name: session.name })
+        const response = await request(session, { type: 'join', name: session.name, previous: session.previous })
         if (response.status === 409) {
           await handle(session, { type: 'full' })
           return
         }
         if (!response.ok) throw new Error('입장하지 못했습니다.')
-        if (meeting === session) await handle(session, await response.json())
+        const welcome = await response.json()
+        if (meeting !== session) {
+          request({ ...session, id: welcome.id, token: welcome.token }, { type: 'leave' }, true).catch(() => {})
+          return
+        }
+        await handle(session, welcome)
       } else {
         const response = await request(session, { type: 'poll' })
         if (meeting !== session) return
@@ -119,6 +130,59 @@ function setMicFeedback(text) {
   if ($('mic-feedback').textContent !== text) $('mic-feedback').textContent = text
 }
 
+function setSpeaking(view, active) {
+  view.speaking.hidden = !active
+  view.root.classList.toggle('speaking', active)
+}
+
+function measureAudio(analyser, samples) {
+  analyser.getFloatTimeDomainData(samples)
+  const sum = samples.reduce((energy, sample) => energy + sample * sample, 0)
+  return Math.sqrt(sum / samples.length)
+}
+
+function resumeSpeakerMonitor(session) {
+  try {
+    if (!session.speakerContext) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext
+      if (!AudioContext) return
+      session.speakerContext = new AudioContext()
+      session.speakerTimer = setInterval(() => {
+        const now = performance.now()
+        for (const peer of session.peers.values()) {
+          const monitor = peer.speakerMonitor
+          if (!monitor) continue
+          const receiving = session.speakerContext.state === 'running' &&
+            !peer.audioTrack.muted && peer.audioTrack.readyState === 'live' && peer.view.hasAudio
+          if (receiving && measureAudio(monitor.analyser, monitor.samples) >= 0.015) monitor.lastInput = now
+          if (!receiving) monitor.lastInput = -Infinity
+          setSpeaking(peer.view, now - monitor.lastInput < 550)
+        }
+      }, 100)
+    }
+    if (session.speakerContext.state !== 'running') session.speakerContext.resume().catch(() => {})
+  } catch {
+    // Speaker indicators are optional when Web Audio is unavailable.
+  }
+}
+
+function monitorPeerAudio(session, peer) {
+  peer.speakerMonitor?.source.disconnect()
+  peer.speakerMonitor = null
+  setSpeaking(peer.view, false)
+  const context = session.speakerContext
+  if (!context) return
+  try {
+    const analyser = context.createAnalyser()
+    analyser.fftSize = 2048
+    const source = context.createMediaStreamSource(peer.audio.srcObject)
+    source.connect(analyser)
+    peer.speakerMonitor = { source, analyser, samples: new Float32Array(analyser.fftSize), lastInput: -Infinity }
+  } catch {
+    // Keep playback available when a track cannot be analysed.
+  }
+}
+
 function stopMicMeter(session) {
   if (session.micMeter) {
     clearInterval(session.micMeter.timer)
@@ -126,6 +190,7 @@ function stopMicMeter(session) {
     session.micMeter = null
   }
   $('mic-level').value = 0
+  if (session.self) setSpeaking(session.self, false)
   setMicFeedback('마이크 꺼짐')
 }
 
@@ -156,15 +221,16 @@ function startMicMeter(session, track) {
     meter.timer = setInterval(() => {
       if (meter.context.state !== 'running') {
         $('mic-level').value = 0
+        lastInput = -Infinity
+        setSpeaking(session.self, false)
         setMicFeedback('입력 표시 일시 중지')
         return
       }
-      analyser.getFloatTimeDomainData(samples)
-      const meanSquare = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length
-      const rms = Math.sqrt(meanSquare)
+      const rms = measureAudio(analyser, samples)
       $('mic-level').value = Math.min(100, Math.round(rms * 400))
       const now = performance.now()
       if (rms >= 0.012) lastInput = now
+      setSpeaking(session.self, now - lastInput < 550)
       setMicFeedback(now - lastInput < 1200 ? '소리 감지됨' : '말해 보세요')
     }, 100)
     setMicFeedback('말해 보세요')
@@ -206,35 +272,59 @@ function updateCount(session) {
   $('count').textContent = '참가자 ' + (session.peers.size + 1) + '명'
 }
 
+function updateAudioButton(session) {
+  $('play-audio').hidden = ![...session.peers.values()].some(peer => peer.audioBlocked)
+}
+
+function playPeerAudio(session, peer) {
+  peer.audio.play().then(() => {
+    peer.audioBlocked = false
+    if (meeting === session) updateAudioButton(session)
+  }, error => {
+    if (error.name !== 'NotAllowedError' || meeting !== session || !peer.audio.srcObject) return
+    peer.audioBlocked = true
+    updateAudioButton(session)
+  })
+}
+
 function removePeer(session, id) {
   const peer = session.peers.get(id)
   if (!peer) return
   session.peers.delete(id)
+  peer.speakerMonitor?.source.disconnect()
   syncRecording(session)
   peer.pc.close()
+  peer.audio.pause()
+  peer.audio.srcObject = null
   peer.view.root.remove()
   updateCount(session)
+  updateAudioButton(session)
 }
 
 function createPeer(session, profile) {
   const pc = new RTCPeerConnection({ iceServers: session.iceServers })
   const view = tile(profile)
-  const stream = new MediaStream()
-  view.video.srcObject = stream
-  const peer = { pc, view, candidates: [] }
+  const audio = document.createElement('audio')
+  view.root.append(audio)
+  const peer = { pc, view, audio, candidates: [] }
   session.peers.set(profile.id, peer)
   updateCount(session)
   pc.ontrack = event => {
-    stream.addTrack(event.track)
-    if (event.track.kind === 'audio') {
-      peer.audioTrack = event.track
-      syncRecording(session)
+    if (session.peers.get(profile.id) !== peer) return
+    const { track } = event
+    if (track.kind === 'video') {
+      view.video.srcObject = new MediaStream([track])
+      track.onunmute = () => view.video.play().catch(() => {})
+      return
     }
-    event.track.onunmute = () => {
-      view.video.play().catch(() => {
-        if (session.peers.has(profile.id)) notice('소리가 들리지 않으면 화면을 한 번 눌러 주세요.')
-      })
+    peer.audioTrack = track
+    audio.srcObject = new MediaStream([track])
+    monitorPeerAudio(session, peer)
+    track.onunmute = () => {
+      if (peer.audioTrack === track && audio.srcObject) playPeerAudio(session, peer)
     }
+    if (!track.muted) playPeerAudio(session, peer)
+    syncRecording(session)
   }
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') notice(profile.name + ' 님과 연결하지 못했습니다.')
@@ -290,13 +380,14 @@ async function handle(session, message) {
     case 'welcome': {
       session.id = message.id
       session.token = message.token
+      session.previous = undefined
       session.iceServers = message.iceServers
       $('status').textContent = '회의 연결됨'
       $('lobby').hidden = true
       $('meeting').hidden = false
       const url = new URL(location.href)
       url.searchParams.set('room', session.room)
-      history.replaceState(null, '', url)
+      history.replaceState({ participant: { room: session.room, id: session.id, token: session.token } }, '', url)
       $('invite-url').value = url.href
       $('invite').focus()
       showRecorder(session, message.peers.find(profile => profile.recording))
@@ -337,6 +428,8 @@ function leave() {
   if (!session) return
   stopRecording(session, request, notice)
   meeting = null
+  clearInterval(session.speakerTimer)
+  session.speakerContext?.close().catch(() => {})
   stopMicMeter(session)
   if (session.token) request(session, { type: 'leave' }, true).catch(() => {})
   for (const id of session.peers.keys()) removePeer(session, id)
@@ -353,6 +446,13 @@ function leave() {
 }
 
 $('name').addEventListener('input', () => { $('initial').textContent = Array.from($('name').value.trim())[0] || '' })
+$('play-audio').addEventListener('click', () => {
+  const session = meeting
+  if (!session) return
+  for (const peer of session.peers.values()) {
+    if (peer.audioBlocked) playPeerAudio(session, peer)
+  }
+})
 $('join').addEventListener('submit', event => {
   event.preventDefault()
   const name = $('name').value.trim()
@@ -365,7 +465,10 @@ $('join').addEventListener('submit', event => {
   const room = roomPattern.test(currentRoom) ? currentRoom : crypto.randomUUID()
   const endpoint = '/api/rooms/' + room
   const session = { room, endpoint, name, peers: new Map() }
+  const previous = history.state?.participant
+  if (previous?.room === room) session.previous = { id: previous.id, token: previous.token }
   meeting = session
+  resumeSpeakerMonitor(session)
   $('join-button').disabled = true
   $('status').textContent = '회의 연결 중'
   session.self = tile({ name }, true)
@@ -457,4 +560,7 @@ $('chat-form').addEventListener('submit', async event => {
   }
 })
 window.addEventListener('pagehide', leave)
+$('meeting').addEventListener('click', () => {
+  if (meeting?.speakerContext) resumeSpeakerMonitor(meeting)
+}, { capture: true })
 showLobby()
