@@ -72,6 +72,28 @@ input{min-width:0;background:#181922;border:1px solid var(--line);color:inherit;
 .game-active #game-view{order:1}
 .game-active #game-form{order:2;border-top:1px solid var(--line);padding-top:1rem}
 .game-active #game-view canvas{margin-inline:auto}
+.shared-screens:empty{display:none}
+.stage:has(.shared-screens > .tile){display:flex;gap:.75rem}
+.workspace:has(.shared-screens > .tile){flex-direction:column}
+.workspace:has(.shared-screens > .tile) .chat{width:100%}
+.shared-screens{display:grid;gap:.75rem}
+.stage .shared-screens .tile{
+  width:100%;min-height:0;aspect-ratio:16 / 9;
+  max-height:72dvh;border-radius:16px;background:#0b0b10;
+}
+.shared-screens .tile-label{z-index:1}
+.stage:has(.shared-screens > .tile) .tiles{
+  display:flex;flex:none;gap:.65rem;overflow-x:auto;padding-bottom:.25rem;
+}
+.stage:has(.shared-screens > .tile) .tiles:not(:has(.tile)){display:none}
+.stage:has(.shared-screens > .tile) .tile-rail{display:contents}
+.stage:has(.shared-screens > .tile) .tiles .tile{
+  flex:0 0 clamp(108px,15vw,180px);min-height:0;aspect-ratio:4 / 3;border-radius:14px;
+}
+.stage:has(.shared-screens > .tile) .tiles .avatar{width:clamp(32px,5vw,58px)}
+.stage:has(.shared-screens > .tile) .tiles .tile-label{
+  inset:auto .3rem .3rem;padding:.16rem .35rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
 .tile{min-height:200px}
 .tile video{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
 .tile video.audio-only{opacity:0}

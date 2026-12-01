@@ -53,11 +53,11 @@ function tile(profile, local = false) {
   root.append(avatar, video, label, speaking)
   const left = $('tiles-left')
   const right = $('tiles-right')
-  root.style.order = Math.max(-1, ...[...$('tiles').querySelectorAll('.tile')]
+  root.style.order = Math.max(-1, ...[...$('stage').querySelectorAll('.tile')]
     .map(tile => Number(tile.style.order))) + 1
   const rail = left.childElementCount <= right.childElementCount ? left : right
   rail.append(root)
-  const view = { root, video, avatar, label, speaking, local }
+  const view = { root, video, avatar, label, speaking, local, rail }
   updateTile(view, profile)
   return view
 }
@@ -70,6 +70,14 @@ function updateTile(view, profile) {
     (profile.audio ? '' : ' · 음소거') + (profile.sharing ? ' · 화면 공유' : '')
   view.video.classList.toggle('audio-only', !profile.video)
   view.video.classList.toggle('sharing', profile.sharing)
+  const destination = profile.sharing ? $('shared-screens') : view.rail
+  if (view.root.parentElement === destination) return
+  if (destination.moveBefore) {
+    destination.moveBefore(view.root, null)
+  } else {
+    destination.append(view.root)
+    if (view.video.srcObject) view.video.play().catch(() => {})
+  }
 }
 
 function request(session, payload, keepalive = false) {
@@ -462,6 +470,7 @@ function leave() {
   if (session.token) request(session, { type: 'leave' }, true).catch(() => {})
   for (const id of session.peers.keys()) removePeer(session, id)
   for (const track of [session.audio, session.camera, session.screen]) track?.stop()
+  $('shared-screens').replaceChildren()
   $('tiles-left').replaceChildren()
   $('tiles-right').replaceChildren()
   $('messages').replaceChildren()
