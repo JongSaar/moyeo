@@ -1,6 +1,6 @@
 import { showRecorder, startRecording, stopRecording, syncRecording } from './recording.js'
 import { setupGames } from './games.js'
-import { backgroundTrack } from './background.js'
+import { cameraEffectTrack } from './background.js'
 
 const $ = id => document.getElementById(id)
 const roomPattern = /^[a-f0-9-]{36}$/
@@ -148,40 +148,45 @@ async function listen(session) {
 }
 
 function tracks(session) {
-  const camera = session.backgroundSource ? session.backgroundVideo : session.camera
+  const camera = session.backgroundSource || session.skinSmoothing ? session.effectVideo : session.camera
   return { audio: session.audio, video: session.screen || camera }
 }
 
-function resetBackgroundTrack(session) {
-  session.backgroundController?.abort()
-  session.backgroundController = null
-  session.backgroundVideo = null
+function resetCameraEffect(session) {
+  session.effectController?.abort()
+  session.effectController = null
+  session.effectVideo = null
 }
 
-function refreshBackground(session) {
-  resetBackgroundTrack(session)
+function refreshCameraEffect(session) {
+  resetCameraEffect(session)
   const status = $('background-status')
-  if (!session.backgroundSource || !session.camera) {
-    status.textContent = session.backgroundSource ? '카메라를 켜면 배경이 적용됩니다.' : ''
+  const effectEnabled = session.backgroundSource || session.skinSmoothing
+  if (!effectEnabled || !session.camera) {
+    status.textContent = effectEnabled ? '카메라를 켜면 효과가 적용됩니다.' : ''
     return
   }
   const controller = new AbortController()
-  session.backgroundController = controller
-  status.textContent = '배경을 적용하는 중…'
+  session.effectController = controller
+  status.textContent = '카메라 효과를 적용하는 중…'
   const current = () => meeting === session && !controller.signal.aborted
   const publish = () => publishMedia(session).catch(() => {
     if (current()) notice('미디어 상태를 전송하지 못했습니다.')
   })
   const failed = () => {
     if (!current()) return
-    session.backgroundVideo = null
-    status.textContent = '배경을 적용하지 못해 카메라 영상 전송을 멈췄습니다. 이미지를 다시 선택해 주세요.'
+    session.effectVideo = null
+    status.textContent = '효과를 적용하지 못해 카메라 영상 전송을 멈췄습니다. 효과를 다시 선택해 주세요.'
     publish()
   }
-  backgroundTrack(session.camera, session.backgroundSource, controller.signal, failed).then(track => {
+  const options = {
+    source: session.backgroundSource,
+    skinStrength: session.skinSmoothing ? () => session.skinStrength : null,
+  }
+  cameraEffectTrack(session.camera, options, controller.signal, failed).then(track => {
     if (!current()) return
-    session.backgroundVideo = track
-    status.textContent = '배경을 적용했습니다.'
+    session.effectVideo = track
+    status.textContent = '카메라 효과를 적용했습니다.'
     publish()
   }, failed)
 }
@@ -499,11 +504,14 @@ function leave() {
   if (!session) return
   stopRecording(session, request, notice)
   meeting = null
-  resetBackgroundTrack(session)
+  resetCameraEffect(session)
   $('background-panel').hidden = true
   $('background-toggle').setAttribute('aria-expanded', 'false')
   $('background-status').textContent = ''
   $('background-file').value = ''
+  $('skin-smoothing').checked = false
+  $('skin-strength').value = $('skin-strength').defaultValue
+  $('skin-strength').disabled = true
   for (const option of $('background-options').querySelectorAll('button')) {
     option.setAttribute('aria-pressed', String(!option.dataset.background))
   }
@@ -584,11 +592,11 @@ function bindMedia(button, key, capture) {
           if (session[key] !== track) return
           session[key] = null
           if (key === 'audio' && meeting === session) stopMicMeter(session)
-          if (key === 'camera' && meeting === session) refreshBackground(session)
+          if (key === 'camera' && meeting === session) refreshCameraEffect(session)
           publishMedia(session).catch(() => notice('미디어 상태를 전송하지 못했습니다.'))
         }
       }
-      if (key === 'camera') refreshBackground(session)
+      if (key === 'camera') refreshCameraEffect(session)
       await publishMedia(session)
     } catch {
       if (meeting === session) {
@@ -615,6 +623,13 @@ $('background-toggle').addEventListener('click', () => {
   $('background-toggle').setAttribute('aria-expanded', String(!panel.hidden))
 })
 
+function applyCameraSettings(session) {
+  refreshCameraEffect(session)
+  publishMedia(session).catch(() => {
+    if (meeting === session) notice('미디어 상태를 전송하지 못했습니다.')
+  })
+}
+
 function chooseBackground(source) {
   const session = meeting
   if (!session) return
@@ -622,11 +637,20 @@ function chooseBackground(source) {
   for (const option of $('background-options').querySelectorAll('button')) {
     option.setAttribute('aria-pressed', String(option.dataset.background === source))
   }
-  refreshBackground(session)
-  publishMedia(session).catch(() => {
-    if (meeting === session) notice('미디어 상태를 전송하지 못했습니다.')
-  })
+  applyCameraSettings(session)
 }
+
+$('skin-smoothing').addEventListener('change', event => {
+  if (!meeting) return
+  meeting.skinSmoothing = event.target.checked
+  const slider = $('skin-strength')
+  slider.disabled = !meeting.skinSmoothing
+  meeting.skinStrength = slider.valueAsNumber
+  applyCameraSettings(meeting)
+})
+$('skin-strength').addEventListener('input', event => {
+  if (meeting) meeting.skinStrength = event.target.valueAsNumber
+})
 
 $('background-options').addEventListener('click', event => {
   const option = event.target.closest('button[data-background]')

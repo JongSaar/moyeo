@@ -8,6 +8,9 @@
 .background-options img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;margin-bottom:.25rem}
 .background-upload{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
 .background-upload input{max-width:100%;padding:.4rem}
+.skin-controls{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-top:.9rem;padding-top:.9rem;border-top:1px solid var(--line)}
+.skin-controls input{accent-color:var(--accent)}
+.skin-controls input[type=range]{max-width:100%;padding:0}
 #background-status{margin:.55rem 0 0;color:var(--muted)}
 #background-status:empty{display:none}
 .games{margin:1rem 0;padding:clamp(1rem,3vw,1.5rem);border:1px solid var(--line);border-radius:18px;background:#191a24}
