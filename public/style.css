@@ -1,6 +1,15 @@
 :root{color-scheme:dark;font:16px/1.5 Inter,system-ui,sans-serif;color:#f4f1f7;background:#111219;--muted:#afadbc;--line:#353642;--accent:#dbff79}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+.background-panel{margin:0 0 1rem;padding:1rem;border:1px solid var(--line);border-radius:18px;background:#191a24}
+.background-panel h2{margin:0 0 .75rem;font-size:1.05rem}
+.background-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr));gap:.65rem;max-width:680px}
+.background-options button{padding:.35rem .35rem .5rem}
+.background-options img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;margin-bottom:.25rem}
+.background-upload{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
+.background-upload input{max-width:100%;padding:.4rem}
+#background-status{margin:.55rem 0 0;color:var(--muted)}
+#background-status:empty{display:none}
 .games{margin:1rem 0;padding:clamp(1rem,3vw,1.5rem);border:1px solid var(--line);border-radius:18px;background:#191a24}
 .games h2,.games h3{margin:0 0 .65rem}
 .game-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}

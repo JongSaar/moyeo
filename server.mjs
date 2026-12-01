@@ -9,6 +9,8 @@ const files = new Map(await Promise.all([
   ['/app.js', 'app.js', 'text/javascript'],
   ['/recording.js', 'recording.js', 'text/javascript'],
   ['/games.js', 'games.js', 'text/javascript'],
+  ['/background.js', 'background.js', 'text/javascript'],
+  ...['studio', 'forest', 'loft'].map(name => ['/backgrounds/' + name + '.jpg', 'backgrounds/' + name + '.jpg', 'image/jpeg']),
   ['/style.css', 'style.css', 'text/css'],
 ].map(async ([path, name, type]) => [
   path, [await readFile(new URL('./public/' + name, import.meta.url)), type],
@@ -79,7 +81,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost')
     const file = files.get(url.pathname)
     if (req.method === 'GET' && file) {
-      res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8' })
+      res.writeHead(200, { 'Content-Type': file[1].startsWith('image/') ? file[1] : file[1] + '; charset=utf-8' })
       return res.end(file[0])
     }
 

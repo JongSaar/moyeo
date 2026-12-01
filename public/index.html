@@ -68,12 +68,24 @@
       <button id="play-audio" class="primary" type="button" hidden>참가자 소리 재생</button>
       <button id="mic" aria-pressed="false">마이크 켜기</button>
       <button id="camera" aria-pressed="false">카메라 켜기</button>
+      <button id="background-toggle" aria-controls="background-panel" aria-expanded="false">카메라 배경</button>
       <button id="share" aria-pressed="false">화면 공유</button>
       <button id="chat-toggle" aria-controls="chat" aria-expanded="false">채팅</button>
       <button id="games-toggle" aria-controls="games" aria-expanded="false">게임</button>
       <button id="record" aria-pressed="false">녹음 시작</button>
       <button id="leave" class="danger">나가기</button>
     </nav>
+    <section id="background-panel" class="background-panel" aria-labelledby="background-title" hidden>
+      <h2 id="background-title">카메라 배경</h2>
+      <div id="background-options" class="background-options" role="group" aria-label="기본 배경">
+        <button type="button" data-background="" aria-pressed="true">원본</button>
+        <button type="button" data-background="/backgrounds/studio.jpg" aria-pressed="false"><img src="/backgrounds/studio.jpg" alt="" loading="lazy">햇살 스튜디오</button>
+        <button type="button" data-background="/backgrounds/forest.jpg" aria-pressed="false"><img src="/backgrounds/forest.jpg" alt="" loading="lazy">안개 낀 호수</button>
+        <button type="button" data-background="/backgrounds/loft.jpg" aria-pressed="false"><img src="/backgrounds/loft.jpg" alt="" loading="lazy">저녁 작업실</button>
+      </div>
+      <label class="background-upload">내 이미지 선택 <input id="background-file" type="file" accept="image/jpeg,image/png,image/webp"></label>
+      <p id="background-status" role="status"></p>
+    </section>
     <div class="mic-check">
       <label for="mic-level">내 마이크 입력</label>
       <meter id="mic-level" min="0" max="100" value="0" aria-describedby="mic-feedback"></meter>
