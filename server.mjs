@@ -2,16 +2,19 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createTranscript, serveTranscript } from './transcripts.mjs'
+import { gameSnapshot, removeGamePlayer, removeLadderPlayer, updateGame } from './games.mjs'
 
 const files = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'],
   ['/app.js', 'app.js', 'text/javascript'],
   ['/recording.js', 'recording.js', 'text/javascript'],
+  ['/games.js', 'games.js', 'text/javascript'],
   ['/style.css', 'style.css', 'text/css'],
 ].map(async ([path, name, type]) => [
   path, [await readFile(new URL('./public/' + name, import.meta.url)), type],
 ])))
 const rooms = new Map()
+const roomGames = new WeakMap()
 const roomLimit = 30
 const iceServers = JSON.parse(process.env.ICE_SERVERS || '[{"urls":"stun:stun.l.google.com:19302"}]')
 
@@ -48,6 +51,15 @@ async function readJson(req) {
 function removeMember(roomId, room, id) {
   const recording = room.get(id)?.profile.recording
   room.delete(id)
+  const games = roomGames.get(room)
+  const ladderChanged = removeLadderPlayer(games?.ladder, id)
+  const yutChanged = games?.yut?.winner === null && games.yut.sides.some(side => side.members.includes(id))
+  if (yutChanged) {
+    games.yut = removeGamePlayer(games.yut, id)
+  }
+  if (ladderChanged || yutChanged) {
+    broadcast(room, { type: 'games', games: gameSnapshot(games) })
+  }
   if (recording) broadcast(room, { type: 'recording', recorder: null })
   broadcast(room, { type: 'leave', id })
   if (!room.size) rooms.delete(roomId)
@@ -93,7 +105,7 @@ const server = createServer(async (req, res) => {
       rooms.set(roomId, room)
       room.set(id, { id, token, profile, queue: [], seen: Date.now() })
       broadcast(room, { type: 'join', profile }, id)
-      return json(res, 200, { type: 'welcome', id, token, iceServers, peers })
+      return json(res, 200, { type: 'welcome', id, token, iceServers, peers, games: gameSnapshot(roomGames.get(room) ?? {}) })
     }
 
     const room = rooms.get(roomId)
@@ -109,6 +121,14 @@ const server = createServer(async (req, res) => {
       case 'leave':
         removeMember(roomId, room, id)
         break
+      case 'game': {
+        const games = roomGames.get(room) ?? {}
+        const error = updateGame(room, games, member, data)
+        if (error) return json(res, 409, { error })
+        roomGames.set(room, games)
+        broadcast(room, { type: 'games', games: gameSnapshot(games) })
+        break
+      }
       case 'recording': {
         if (data.active === true) {
           if ([...room.values()].some(peer => peer.profile.recording)) {

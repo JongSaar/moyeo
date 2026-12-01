@@ -1,10 +1,21 @@
 import { showRecorder, startRecording, stopRecording, syncRecording } from './recording.js'
+import { setupGames } from './games.js'
 
 const $ = id => document.getElementById(id)
 const roomPattern = /^[a-f0-9-]{36}$/
 const queryRoom = new URLSearchParams(location.search).get('room')
 let meeting
 let noticeTimer
+const games = setupGames(async payload => {
+  if (!meeting?.token) throw new Error('회의 연결을 확인해 주세요.')
+  const response = await request(meeting, payload).catch(() => {
+    throw new Error('게임 서버에 연결하지 못했습니다.')
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(body.error || '게임 요청을 처리하지 못했습니다.')
+  }
+})
 
 function notice(text) {
   $('notice').textContent = text
@@ -40,7 +51,12 @@ function tile(profile, local = false) {
   video.muted = true
   video.addEventListener('click', () => video.play().catch(() => {}))
   root.append(avatar, video, label, speaking)
-  $('tiles').append(root)
+  const left = $('tiles-left')
+  const right = $('tiles-right')
+  root.style.order = Math.max(-1, ...[...$('tiles').querySelectorAll('.tile')]
+    .map(tile => Number(tile.style.order))) + 1
+  const rail = left.childElementCount <= right.childElementCount ? left : right
+  rail.append(root)
   const view = { root, video, avatar, label, speaking, local }
   updateTile(view, profile)
   return view
@@ -382,6 +398,10 @@ async function handle(session, message) {
       session.token = message.token
       session.previous = undefined
       session.iceServers = message.iceServers
+      const profiles = [{ id: session.id, name: session.name }, ...message.peers]
+      session.gamePlayers = new Map(profiles.map(profile => [profile.id, profile]))
+      games.players([...session.gamePlayers.values()], session.id)
+      games.update(message.games ?? {})
       $('status').textContent = '회의 연결됨'
       $('lobby').hidden = true
       $('meeting').hidden = false
@@ -397,10 +417,17 @@ async function handle(session, message) {
       break
     }
     case 'join':
+      session.gamePlayers.set(message.profile.id, message.profile)
+      games.players([...session.gamePlayers.values()], session.id)
       createPeer(session, message.profile)
       break
     case 'leave':
+      session.gamePlayers.delete(message.id)
+      games.players([...session.gamePlayers.values()], session.id)
       removePeer(session, message.id)
+      break
+    case 'games':
+      games.update(message.games)
       break
     case 'signal':
       await receiveSignal(session, message)
@@ -428,13 +455,15 @@ function leave() {
   if (!session) return
   stopRecording(session, request, notice)
   meeting = null
+  games.reset()
   clearInterval(session.speakerTimer)
   session.speakerContext?.close().catch(() => {})
   stopMicMeter(session)
   if (session.token) request(session, { type: 'leave' }, true).catch(() => {})
   for (const id of session.peers.keys()) removePeer(session, id)
   for (const track of [session.audio, session.camera, session.screen]) track?.stop()
-  $('tiles').replaceChildren()
+  $('tiles-left').replaceChildren()
+  $('tiles-right').replaceChildren()
   $('messages').replaceChildren()
   $('chat').hidden = true
   $('chat-toggle').textContent = '채팅'

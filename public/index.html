@@ -37,7 +37,26 @@
     </div>
     <input id="invite-url" aria-label="초대 링크" readonly hidden>
     <div class="workspace">
-      <section id="tiles" class="tiles" aria-label="참가자 영상"></section>
+      <div id="stage" class="stage">
+        <div id="tiles" class="tiles" role="region" aria-label="참가자 영상">
+          <div id="tiles-left" class="tile-rail tile-rail-left"></div>
+          <div id="tiles-right" class="tile-rail tile-rail-right"></div>
+        </div>
+        <section id="games" class="games" aria-labelledby="games-title" hidden>
+          <h2 id="games-title">회의 게임</h2>
+          <div class="game-actions" role="group" aria-label="게임 선택">
+            <button id="game-ladder" type="button" aria-pressed="true">사다리타기</button>
+            <button id="game-yut" type="button" aria-pressed="false">윷놀이</button>
+          </div>
+          <form id="game-form">
+            <fieldset><legend>참가자</legend><div id="game-players" class="game-actions"></div></fieldset>
+            <label><input id="game-teams" type="checkbox"> 두 팀으로 나누기</label>
+            <button type="submit">윷놀이 시작</button>
+          </form>
+          <p id="game-status" role="status"></p>
+          <div id="game-view"></div>
+        </section>
+      </div>
       <aside class="chat" id="chat" hidden>
         <h2>회의 채팅</h2>
         <ol id="messages" aria-live="polite"></ol>
@@ -50,6 +69,7 @@
       <button id="camera" aria-pressed="false">카메라 켜기</button>
       <button id="share" aria-pressed="false">화면 공유</button>
       <button id="chat-toggle" aria-controls="chat" aria-expanded="false">채팅</button>
+      <button id="games-toggle" aria-controls="games" aria-expanded="false">게임</button>
       <button id="record" aria-pressed="false">녹음 시작</button>
       <button id="leave" class="danger">나가기</button>
     </nav>
