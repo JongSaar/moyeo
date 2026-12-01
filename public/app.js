@@ -173,8 +173,9 @@ function refreshCameraEffect(session) {
   const publish = () => publishMedia(session).catch(() => {
     if (current()) notice('미디어 상태를 전송하지 못했습니다.')
   })
-  const failed = () => {
+  const failed = error => {
     if (!current()) return
+    console.warn('카메라 효과 적용 실패', error)
     session.effectVideo = null
     status.textContent = '효과를 적용하지 못해 카메라 영상 전송을 멈췄습니다. 효과를 다시 선택해 주세요.'
     publish()

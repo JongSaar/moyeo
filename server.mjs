@@ -10,6 +10,7 @@ const files = new Map(await Promise.all([
   ['/recording.js', 'recording.js', 'text/javascript'],
   ['/games.js', 'games.js', 'text/javascript'],
   ['/background.js', 'background.js', 'text/javascript'],
+  ['/face-worker.js', 'face-worker.js', 'text/javascript'],
   ...['studio', 'forest', 'loft'].map(name => ['/backgrounds/' + name + '.jpg', 'backgrounds/' + name + '.jpg', 'image/jpeg']),
   ['/style.css', 'style.css', 'text/css'],
 ].map(async ([path, name, type]) => [

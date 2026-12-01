@@ -1,7 +1,26 @@
 const visionPackage = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
 const modelRoot = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/'
 const personModel = modelRoot + 'selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite'
-const skinModel = modelRoot + 'selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite'
+const skinContours = [
+  [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 400, 377,
+    152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
+  [33, 70, 63, 105, 66, 107, 133, 155, 153, 163, 144, 145],
+  [263, 300, 293, 334, 296, 336, 362, 382, 380, 390, 373, 374],
+  [61, 185, 40, 37, 0, 267, 270, 409, 291, 375, 321, 314, 17, 84, 91, 146],
+]
+
+function skinPath(landmarks, width, height) {
+  const path = new Path2D()
+  for (const contour of skinContours) {
+    contour.forEach((index, vertex) => {
+      const { x, y } = landmarks[index]
+      if (vertex === 0) path.moveTo(x * width, y * height)
+      else path.lineTo(x * width, y * height)
+    })
+    path.closePath()
+  }
+  return path
+}
 
 async function loadImage(source) {
   const url = typeof source === 'string' ? source : URL.createObjectURL(source)
@@ -28,36 +47,42 @@ export async function cameraEffectTrack(camera, { source, skinStrength }, signal
   const mask = document.createElement('canvas')
   const softened = document.createElement('canvas')
   const smallFrame = document.createElement('canvas')
+  const analysisFrame = document.createElement('canvas')
   const context = output.getContext('2d', { alpha: false })
   const person = foreground.getContext('2d')
   const alpha = mask.getContext('2d')
-  if (!output.captureStream || !context || !person || !alpha) throw new Error('Canvas capture unavailable')
+  const analysis = analysisFrame.getContext('2d')
+  if (!output.captureStream || !context || !person || !alpha || !analysis) throw new Error('Canvas capture unavailable')
   const video = document.createElement('video')
   video.muted = true
   video.playsInline = true
-  let segmenter, track, timer, pixels
+  let segmenter, faceWorker, track, timer, pixels
   function stop() {
     clearTimeout(timer)
     track?.stop()
     segmenter?.close()
     segmenter = null
+    faceWorker?.terminate()
+    faceWorker = null
     video.pause()
     video.srcObject = null
     signal.removeEventListener('abort', stop)
   }
   signal.addEventListener('abort', stop, { once: true })
   try {
-    const [image, { FilesetResolver, ImageSegmenter }] = await Promise.all([
-      source ? loadImage(source) : null, import(visionPackage + '/vision_bundle.mjs'),
-    ])
+    const image = source ? await loadImage(source) : null
     signal.throwIfAborted()
-    const files = await FilesetResolver.forVisionTasks(visionPackage + '/wasm')
-    signal.throwIfAborted()
-    segmenter = await ImageSegmenter.createFromOptions(files, {
-      baseOptions: { modelAssetPath: skinStrength ? skinModel : personModel },
-      runningMode: 'VIDEO',
-      outputConfidenceMasks: true,
-    })
+    if (image) {
+      const { FilesetResolver, ImageSegmenter } = await import(visionPackage + '/vision_bundle.mjs')
+      const files = await FilesetResolver.forVisionTasks(visionPackage + '/wasm')
+      signal.throwIfAborted()
+      segmenter = await ImageSegmenter.createFromOptions(files, {
+        baseOptions: { modelAssetPath: personModel },
+        runningMode: 'VIDEO',
+        outputConfidenceMasks: true,
+      })
+      signal.throwIfAborted()
+    }
     signal.throwIfAborted()
     video.srcObject = new MediaStream([camera])
     await video.play()
@@ -66,17 +91,42 @@ export async function cameraEffectTrack(camera, { source, skinStrength }, signal
     output.width = foreground.width = Math.max(1, Math.round(video.videoWidth * scale))
     output.height = foreground.height = Math.max(1, Math.round(video.videoHeight * scale))
     const { width, height } = output
+    const analysisScale = Math.min(1, 320 / Math.max(width, height))
+    analysisFrame.width = Math.max(1, Math.round(width * analysisScale))
+    analysisFrame.height = Math.max(1, Math.round(height * analysisScale))
     const softContext = skinStrength && softened.getContext('2d')
     const smallContext = skinStrength && smallFrame.getContext('2d')
     if (skinStrength && (!softContext || !smallContext)) throw new Error('Skin effect unavailable')
-    softened.width = width
-    softened.height = height
+    softened.width = Math.ceil(width / 2)
+    softened.height = Math.ceil(height / 2)
     smallFrame.width = Math.max(1, Math.round(width / 5))
     smallFrame.height = Math.max(1, Math.round(height / 5))
     if (image) drawCover(context, image, width, height)
-    track = output.captureStream(15).getVideoTracks()[0]
+    const frameRate = image ? 20 : 24
+    track = output.captureStream(frameRate).getVideoTracks()[0]
     if (!track) throw new Error('Canvas track unavailable')
     let lastFrame = -1
+    let lastFaceTime = -Infinity
+    let face
+    let faceReady = false
+    let faceBusy = false
+    if (skinStrength) {
+      faceWorker = new Worker('/face-worker.js')
+      const faceFailure = error => {
+        stop()
+        onError(error)
+      }
+      faceWorker.onerror = event => faceFailure(new Error(event.message || 'Face worker unavailable'))
+      faceWorker.onmessage = ({ data }) => {
+        if (data.type === 'ready') faceReady = true
+        if (data.type === 'error') faceFailure(new Error(data.message))
+        if (data.type === 'face') {
+          faceBusy = false
+          face = data.face ? skinPath(data.face, softened.width, softened.height) : null
+        }
+      }
+      faceWorker.postMessage({ type: 'init' })
+    }
 
     function writeMask(confidence, opacity) {
       if (!confidence) throw new Error('Segmentation mask unavailable')
@@ -93,23 +143,23 @@ export async function cameraEffectTrack(camera, { source, skinStrength }, signal
     function composite(masks) {
       person.clearRect(0, 0, width, height)
       person.drawImage(video, 0, 0, width, height)
-      if (skinStrength) {
+      if (face) {
         const amount = skinStrength() / 100
-        if (amount > 0) {
-          // Downsample the frame, then blend it only into high-confidence facial skin.
-          writeMask(masks?.[3], value => 255 * amount * 0.85 * Math.min(1, (value - 0.65) / 0.3))
-          smallContext.drawImage(video, 0, 0, smallFrame.width, smallFrame.height)
-          softContext.clearRect(0, 0, width, height)
-          softContext.drawImage(mask, 0, 0, width, height)
-          softContext.globalCompositeOperation = 'source-in'
-          softContext.drawImage(smallFrame, 0, 0, width, height)
-          softContext.globalCompositeOperation = 'source-over'
-          person.drawImage(softened, 0, 0)
-        }
+        smallContext.drawImage(video, 0, 0, smallFrame.width, smallFrame.height)
+        softContext.clearRect(0, 0, softened.width, softened.height)
+        softContext.filter = 'blur(1.5px)'
+        softContext.fill(face, 'evenodd')
+        softContext.filter = 'none'
+        softContext.globalCompositeOperation = 'source-in'
+        softContext.drawImage(smallFrame, 0, 0, softened.width, softened.height)
+        softContext.globalCompositeOperation = 'source-over'
+        person.globalAlpha = amount * 0.75
+        person.drawImage(softened, 0, 0, width, height)
+        person.globalAlpha = 1
       }
       if (image) {
-        if (skinStrength) writeMask(masks?.[0], value => 255 * (0.45 - value) / 0.3)
-        else writeMask(masks?.[1], value => 255 * (value - 0.55) / 0.3)
+        // The landscape model returns a single foreground confidence mask.
+        writeMask(masks?.[0], value => 255 * (value - 0.55) / 0.3)
         person.globalCompositeOperation = 'destination-in'
         person.drawImage(mask, 0, 0, width, height)
         person.globalCompositeOperation = 'source-over'
@@ -120,12 +170,32 @@ export async function cameraEffectTrack(camera, { source, skinStrength }, signal
 
     function render() {
       if (signal.aborted) return
+      const now = performance.now()
       try {
         if (video.readyState >= 2 && video.currentTime !== lastFrame) {
           lastFrame = video.currentTime
-          segmenter.segmentForVideo(video, performance.now(), result => composite(result.confidenceMasks))
+          const updateFace = faceReady && !faceBusy && now - lastFaceTime >= 125
+          if (segmenter || updateFace) {
+            analysis.drawImage(video, 0, 0, analysisFrame.width, analysisFrame.height)
+          }
+          if (updateFace) {
+            lastFaceTime = now
+            faceBusy = true
+            const worker = faceWorker
+            createImageBitmap(analysisFrame).then(frame => {
+              if (faceWorker === worker) worker.postMessage({ frame, timestamp: now }, [frame])
+              else frame.close()
+            }).catch(() => {
+              if (faceWorker === worker) faceBusy = false
+            })
+          }
+          if (segmenter) {
+            segmenter.segmentForVideo(analysisFrame, now, result => composite(result.confidenceMasks))
+          } else {
+            composite()
+          }
         }
-        timer = setTimeout(render, 1000 / 15)
+        timer = setTimeout(render, Math.max(0, 1000 / frameRate - (performance.now() - now)))
       } catch (error) {
         stop()
         onError(error)
