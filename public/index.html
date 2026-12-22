@@ -12,7 +12,68 @@
   <header class="top">
     <a class="brand" href="/"><span class="logo" aria-hidden="true">◈</span> 모여</a>
     <span id="status" role="status">화상회의</span>
+    <nav id="account" aria-label="회원 메뉴">
+      <button id="login" aria-haspopup="dialog">로그인</button>
+      <button id="register" class="primary" aria-haspopup="dialog">회원가입</button>
+      <button id="my-page" aria-haspopup="dialog" hidden><span id="account-name"></span>마이페이지</button>
+      <button id="logout" hidden>로그아웃</button>
+    </nav>
   </header>
+  <dialog id="profile" aria-labelledby="profile-title">
+    <header><div><span class="eyebrow">MY MOYEO</span><h2 id="profile-title">마이페이지</h2></div>
+      <button id="profile-close" aria-label="닫기">×</button>
+    </header>
+    <form id="profile-form" method="post">
+      <fieldset id="profile-fields">
+        <div class="profile-summary">
+          <div class="avatar" id="profile-avatar"></div>
+          <div><strong id="profile-email"></strong><small id="profile-date"></small>
+            <div class="profile-actions">
+              <input type="file" id="profile-file" accept="image/jpeg,image/png,image/webp" hidden>
+              <button type="button" id="profile-upload">사진 선택</button>
+              <button type="button" id="profile-remove">기본으로</button>
+            </div>
+          </div>
+        </div>
+        <p>카메라를 끄면 회의 참가자에게 프로필 사진이 보여요. JPG, PNG, WebP 파일을 5MB까지 선택할 수 있어요.</p>
+        <label for="profile-name">표시 이름</label>
+        <input id="profile-name" maxlength="30" required autocomplete="nickname">
+        <h3>회의 기본 설정</h3>
+        <div id="profile-backgrounds" class="background-options" role="group" aria-label="기본 배경"></div>
+        <div class="skin-controls">
+          <label><input type="checkbox" id="profile-smoothing"> 피부 보정</label>
+          <input type="range" id="profile-strength" min="1" max="100" aria-label="보정 강도">
+          <output for="profile-strength" id="profile-value"></output>
+        </div>
+        <p>다음 회의부터 적용돼요. 입장할 때 카메라와 마이크는 꺼져 있어요.</p>
+        <div id="profile-error" role="alert"></div>
+        <footer><button type="button" id="profile-cancel">취소</button>
+          <button class="primary" id="profile-save">변경사항 저장</button></footer>
+      </fieldset>
+    </form>
+  </dialog>
+  <dialog id="auth" aria-labelledby="auth-title">
+    <button type="button" id="auth-close" aria-label="닫기">×</button>
+    <span class="eyebrow">MOYEO MEET</span>
+    <h2 id="auth-title">로그인</h2>
+    <form id="auth-form" method="post">
+      <label id="auth-name-label" hidden>표시 이름
+        <input id="auth-name" autocomplete="nickname" maxlength="30" placeholder="회의에서 사용할 이름">
+      </label>
+      <label>이메일
+        <input id="auth-email" type="email" autocomplete="username" maxlength="254" placeholder="hello@example.com" required>
+      </label>
+      <label>비밀번호
+        <input id="auth-password" type="password" autocomplete="current-password" minlength="10" maxlength="128" required>
+      </label>
+      <label id="auth-confirm-label" hidden>비밀번호 확인
+        <input id="auth-confirm" type="password" autocomplete="new-password" maxlength="128">
+      </label>
+      <div id="auth-error" role="alert"></div>
+      <button class="primary" id="auth-submit">로그인</button>
+    </form>
+    <button type="button" id="auth-switch"></button>
+  </dialog>
   <main id="lobby" class="lobby">
     <section class="intro">
       <span class="eyebrow">MOYEO MEET</span>
@@ -23,6 +84,7 @@
         <input id="name" maxlength="30" placeholder="이름을 입력하세요" required autocomplete="nickname">
         <button class="primary" id="join-button">새 회의 시작 <span aria-hidden="true">↗</span></button>
       </form>
+      <p id="guest-hint">표시 이름만으로도 회의에 참여할 수 있어요.</p>
     </section>
     <aside class="preview" aria-label="입장 전 화면">
       <div class="portrait"><span id="initial"></span></div>
@@ -36,6 +98,41 @@
       <button id="invite">초대 링크 복사 ↗</button>
     </div>
     <input id="invite-url" aria-label="초대 링크" readonly hidden>
+    <button id="photo-invite" hidden></button>
+    <dialog id="booth" aria-labelledby="photo-heading">
+      <header><div><span class="eyebrow">MOYEO PHOTO CLUB</span><h2 id="photo-heading">모여네컷</h2></div>
+        <button id="photo-close" aria-label="닫기">×</button>
+      </header>
+      <div class="photo-body">
+        <canvas id="photo-preview" width="960" height="600" aria-label="촬영 구도 미리보기"></canvas>
+        <canvas id="photo-print" width="1040" height="2690" aria-label="완성한 네 컷 사진" hidden></canvas>
+        <div class="photo-panel">
+          <strong id="photo-status" role="status"></strong>
+          <div id="photo-setup">
+            <p id="photo-names"></p>
+            <p>각 컷마다 3초 뒤에 찍어요. 동의한 사람만 사진에 나오며, 촬영에 참여한 모두가 사진을 저장하고 공유할 수 있어요.</p>
+            <button id="photo-camera">카메라 켜기</button>
+            <button id="photo-join" class="primary"></button>
+            <button id="photo-start" class="primary">네 컷 촬영 시작</button>
+          </div>
+          <button id="photo-withdraw">참여 취소</button>
+          <section id="photo-editor" hidden>
+            <label>모임 이름<input id="photo-title" maxlength="22" placeholder="우리의 오늘"></label>
+            <h3>프레임</h3>
+            <div id="photo-frames"></div>
+            <h3>스티커</h3>
+            <div id="photo-stickers"></div>
+            <div class="photo-actions">
+              <button class="primary" id="photo-save">PNG 저장</button>
+              <button id="photo-send">공유</button>
+              <button id="photo-retry">다시 찍기</button>
+            </div>
+            <p>다시 찍거나 회의를 나가면 사진이 사라져요.</p>
+          </section>
+          <p id="photo-error" role="alert"></p>
+        </div>
+      </div>
+    </dialog>
     <div class="workspace">
       <div id="stage" class="stage">
         <section id="shared-screens" class="shared-screens" aria-label="공유 화면"></section>
@@ -72,6 +169,7 @@
       <button id="share" aria-pressed="false">화면 공유</button>
       <button id="chat-toggle" aria-controls="chat" aria-expanded="false">채팅</button>
       <button id="games-toggle" aria-controls="games" aria-expanded="false">게임</button>
+      <button id="photo-open" aria-haspopup="dialog">모여네컷</button>
       <button id="record" aria-pressed="false">녹음 시작</button>
       <button id="leave" class="danger">나가기</button>
     </nav>

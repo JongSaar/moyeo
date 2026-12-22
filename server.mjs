@@ -3,11 +3,18 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createTranscript, serveTranscript } from './transcripts.mjs'
 import { gameSnapshot, removeGamePlayer, removeLadderPlayer, updateGame } from './games.mjs'
+import { validAvatar } from './public/profile-options.js'
+import { serveAuth } from './auth.mjs'
+import { invitation, updatePhoto, withdraw } from './photos.mjs'
 
 const files = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'],
+  ['/profile-options.js', 'profile-options.js', 'text/javascript'],
+  ['/profile.js', 'profile.js', 'text/javascript'],
+  ['/auth.js', 'auth.js', 'text/javascript'],
   ['/app.js', 'app.js', 'text/javascript'],
   ['/recording.js', 'recording.js', 'text/javascript'],
+  ['/photos.js', 'photos.js', 'text/javascript'],
   ['/games.js', 'games.js', 'text/javascript'],
   ['/background.js', 'background.js', 'text/javascript'],
   ['/face-worker.js', 'face-worker.js', 'text/javascript'],
@@ -53,6 +60,7 @@ async function readJson(req) {
 
 function removeMember(roomId, room, id) {
   const recording = room.get(id)?.profile.recording
+  withdraw(room, id, broadcast)
   room.delete(id)
   const games = roomGames.get(room)
   const ladderChanged = removeLadderPlayer(games?.ladder, id)
@@ -86,6 +94,9 @@ const server = createServer(async (req, res) => {
       return res.end(file[0])
     }
 
+    if (url.pathname.startsWith('/api/auth/')) {
+      return await serveAuth(req, res, url.pathname.slice('/api/auth/'.length), readJson, json)
+    }
     if (url.pathname === '/api/transcripts') return await serveTranscript(req, res, json)
     const roomId = /^\/api\/rooms\/([a-f0-9-]{36})$/.exec(url.pathname)?.[1]
     if (!roomId) return json(res, 404, { error: '페이지를 찾을 수 없습니다.' })
@@ -104,11 +115,12 @@ const server = createServer(async (req, res) => {
       const id = randomUUID()
       const token = randomUUID()
       const profile = { id, name, video: false, audio: false, sharing: false }
-      const peers = [...room.values()].map(member => member.profile)
+      const avatar = validAvatar(data.avatar) ? data.avatar : null
+      const peers = [...room.values()].map(member => ({ ...member.profile, avatar: member.avatar }))
       rooms.set(roomId, room)
-      room.set(id, { id, token, profile, queue: [], seen: Date.now() })
-      broadcast(room, { type: 'join', profile }, id)
-      return json(res, 200, { type: 'welcome', id, token, iceServers, peers, games: gameSnapshot(roomGames.get(room) ?? {}) })
+      room.set(id, { id, token, profile, avatar, queue: [], seen: Date.now() })
+      broadcast(room, { type: 'join', profile: { ...profile, avatar } }, id)
+      return json(res, 200, { type: 'welcome', id, token, iceServers, peers, booth: invitation(room), games: gameSnapshot(roomGames.get(room) ?? {}) })
     }
 
     const room = rooms.get(roomId)
@@ -119,7 +131,13 @@ const server = createServer(async (req, res) => {
     member.seen = Date.now()
     const { id, profile } = member
     switch (data.type) {
+      case 'photo': {
+        const error = updatePhoto(room, member, data, broadcast)
+        if (error) return json(res, 409, { error })
+        break
+      }
       case 'poll':
+        res.setHeader('X-Room-Time', Date.now())
         return json(res, 200, member.queue.splice(0))
       case 'leave':
         removeMember(roomId, room, id)
@@ -161,6 +179,7 @@ const server = createServer(async (req, res) => {
       }
       case 'state':
         for (const key of ['video', 'audio', 'sharing']) profile[key] = data[key] === true
+        if (!profile.video || profile.sharing) withdraw(room, id, broadcast)
         broadcast(room, { type: 'state', profile }, id)
         break
       default:

@@ -1,4 +1,7 @@
 import { showRecorder, startRecording, stopRecording, syncRecording } from './recording.js'
+import { paintAvatar } from './profile.js'
+import { setupAccount } from './auth.js'
+import { setupPhotos } from './photos.js'
 import { setupGames } from './games.js'
 import { cameraEffectTrack } from './background.js'
 
@@ -7,6 +10,8 @@ const roomPattern = /^[a-f0-9-]{36}$/
 const queryRoom = new URLSearchParams(location.search).get('room')
 let meeting
 let noticeTimer
+const getAccount = setupAccount(notice)
+const photos = setupPhotos(() => meeting, request, notice)
 const games = setupGames(async payload => {
   if (!meeting?.token) throw new Error('회의 연결을 확인해 주세요.')
   const response = await request(meeting, payload).catch(() => {
@@ -43,6 +48,7 @@ function tile(profile, local = false) {
   const speaking = document.createElement('span')
   root.className = 'tile'
   avatar.className = 'avatar'
+  paintAvatar(avatar, profile.avatar, profile.name)
   label.className = 'tile-label'
   speaking.className = 'speaking-label'
   speaking.textContent = '말하는 중'
@@ -66,7 +72,6 @@ function tile(profile, local = false) {
 function updateTile(view, profile) {
   view.hasAudio = !!profile.audio
   if (!view.hasAudio) setSpeaking(view, false)
-  view.avatar.textContent = Array.from(profile.name)[0]
   view.label.textContent = profile.name + (view.local ? ' (나)' : '') +
     (profile.audio ? '' : ' · 음소거') + (profile.sharing ? ' · 화면 공유' : '')
   view.video.classList.toggle('audio-only', !profile.video)
@@ -101,7 +106,7 @@ async function listen(session) {
   while (meeting === session) {
     try {
       if (!session.token) {
-        const response = await request(session, { type: 'join', name: session.name, previous: session.previous })
+        const response = await request(session, { type: 'join', name: session.name, avatar: session.avatar, previous: session.previous })
         if (response.status === 409) {
           await handle(session, { type: 'full' })
           return
@@ -114,10 +119,13 @@ async function listen(session) {
         }
         await handle(session, welcome)
       } else {
+        const before = performance.now()
         const response = await request(session, { type: 'poll' })
+        session.clockOffset = Number(response.headers.get('X-Room-Time')) - (before + performance.now()) / 2
         if (meeting !== session) return
         if (response.status === 403) {
           stopRecording(session, request, notice)
+          photos.reset()
           session.token = null
           for (const id of session.peers.keys()) removePeer(session, id)
           continue
@@ -452,6 +460,7 @@ async function handle(session, message) {
       session.gamePlayers = new Map(profiles.map(profile => [profile.id, profile]))
       games.players([...session.gamePlayers.values()], session.id)
       games.update(message.games ?? {})
+      photos.update(message.booth)
       $('status').textContent = '회의 연결됨'
       $('lobby').hidden = true
       $('meeting').hidden = false
@@ -475,6 +484,9 @@ async function handle(session, message) {
       session.gamePlayers.delete(message.id)
       games.players([...session.gamePlayers.values()], session.id)
       removePeer(session, message.id)
+      break
+    case 'photo':
+      photos.update(message.booth, message.result)
       break
     case 'games':
       games.update(message.games)
@@ -516,6 +528,7 @@ function leave() {
   for (const option of $('background-options').querySelectorAll('button')) {
     option.setAttribute('aria-pressed', String(!option.dataset.background))
   }
+  photos.reset()
   games.reset()
   clearInterval(session.speakerTimer)
   session.speakerContext?.close().catch(() => {})
@@ -536,7 +549,6 @@ function leave() {
   $('name').focus()
 }
 
-$('name').addEventListener('input', () => { $('initial').textContent = Array.from($('name').value.trim())[0] || '' })
 $('play-audio').addEventListener('click', () => {
   const session = meeting
   if (!session) return
@@ -555,14 +567,23 @@ $('join').addEventListener('submit', event => {
   const currentRoom = new URLSearchParams(location.search).get('room') || queryRoom
   const room = roomPattern.test(currentRoom) ? currentRoom : crypto.randomUUID()
   const endpoint = '/api/rooms/' + room
-  const session = { room, endpoint, name, peers: new Map() }
+  const user = getAccount()
+  const session = {
+    room, endpoint, name, peers: new Map(), avatar: user?.avatar,
+    backgroundSource: user?.background || '', skinSmoothing: user?.skinSmoothing ?? false,
+    skinStrength: user?.skinStrength ?? 35,
+  }
+  $('skin-smoothing').checked = session.skinSmoothing
+  $('skin-strength').disabled = !session.skinSmoothing
+  $('skin-strength').value = session.skinStrength
+  markBackground(session.backgroundSource)
   const previous = history.state?.participant
   if (previous?.room === room) session.previous = { id: previous.id, token: previous.token }
   meeting = session
   resumeSpeakerMonitor(session)
   $('join-button').disabled = true
   $('status').textContent = '회의 연결 중'
-  session.self = tile({ name }, true)
+  session.self = tile({ name, avatar: session.avatar }, true)
   updateCount(session)
   listen(session)
 })
@@ -572,6 +593,7 @@ function bindMedia(button, key, capture) {
   $(button).addEventListener('click', async () => {
     const session = meeting
     if (!session || mediaOperation === session) return
+    if (key === 'screen' && photos.locked()) return notice('모여네컷 참여를 취소한 뒤 화면을 공유해 주세요.')
     mediaOperation = session
     $(button).disabled = true
     try {
@@ -583,7 +605,7 @@ function bindMedia(button, key, capture) {
         if (key === 'audio') prepareMicMeter(session)
         const stream = await capture()
         const [track] = stream.getTracks()
-        if (meeting !== session) {
+        if (meeting !== session || (key === 'screen' && photos.locked())) {
           stream.getTracks().forEach(item => item.stop())
           return
         }
@@ -635,10 +657,14 @@ function chooseBackground(source) {
   const session = meeting
   if (!session) return
   session.backgroundSource = source
+  markBackground(source)
+  applyCameraSettings(session)
+}
+
+function markBackground(source) {
   for (const option of $('background-options').querySelectorAll('button')) {
     option.setAttribute('aria-pressed', String(option.dataset.background === source))
   }
-  applyCameraSettings(session)
 }
 
 $('skin-smoothing').addEventListener('change', event => {
