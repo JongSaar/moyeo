@@ -19,7 +19,7 @@ async function request(action, data) {
   return (await api(action, data)).user
 }
 
-export function setupAccount(notice) {
+export function setupAccount(notice, onAccountChange) {
   const rooms = setupRooms(api, notice)
   const dialog = $('auth')
   const form = $('auth-form')
@@ -51,6 +51,7 @@ export function setupAccount(notice) {
     }
     updateInitial()
     previousName = user?.displayName ?? ''
+    onAccountChange(user)
   }
 
   function open(signup) {
@@ -74,7 +75,7 @@ export function setupAccount(notice) {
     $('my-page').disabled = $('logout').disabled = value
   }
 
-  $('login').onclick = () => open(false)
+  $('start-login').onclick = $('login').onclick = () => open(false)
   $('register').onclick = () => open(true)
   $('auth-switch').onclick = () => open(!register)
   $('auth-close').onclick = () => dialog.close()

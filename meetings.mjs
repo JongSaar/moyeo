@@ -13,9 +13,11 @@ export async function joinContext(roomId, hash) {
   if (!appDB.password) return {}
   const { rows } = await pool.query(`SELECT
     (SELECT user_id FROM sessions WHERE token_hash=$1 AND expires_at>now()) AS "userId",
-    r.name AS "roomName", r.owner_id AS owner, r.password_hash AS "passwordHash",
+    r.id IS NOT NULL AS known, r.personal,
+    CASE WHEN r.personal THEN r.name END AS "roomName",
+    CASE WHEN r.personal THEN r.owner_id END AS owner, r.password_hash AS "passwordHash",
     r.approval_required AS approval
-    FROM (VALUES (1)) AS single(n) LEFT JOIN rooms r ON r.id=$2 AND r.personal`, [hash, roomId])
+    FROM (VALUES (1)) AS single(n) LEFT JOIN rooms r ON r.id=$2`, [hash, roomId])
   return rows[0]
 }
 

@@ -12,7 +12,7 @@ test('고정 회의실 설정, 참여 기록, 입장 승인과 방장 권한', {
   const db = new pg.Client(adminDB)
   await db.connect()
   const emails = [randomUUID() + '@example.test', randomUUID() + '@example.test']
-  const temporary = randomUUID()
+  let temporary
   t.after(async () => {
     try {
       await db.query('DELETE FROM rooms WHERE id=$1 OR owner_id IN (SELECT id FROM users WHERE email=ANY($2))', [temporary, emails])
@@ -68,7 +68,21 @@ test('고정 회의실 설정, 참여 기록, 입장 승인과 방장 권한', {
   assert.equal(history.items[0].displayName, '친구')
   assert.ok(history.items[0].leftAt)
   assert.equal(history.items[0].active, false)
-  await leave(await join(a, '일반', temporary), temporary)
+  const create = { type: 'join', name: '일반' }
+  await post('rooms/' + randomUUID(), '', create, 404)
+  await post('rooms/' + randomUUID(), a, create, 404)
+  await post('rooms/new', '', { ...create, userId: first.id, host: true }, 401)
+  const created = await post('rooms/new', a, create)
+  temporary = created.roomId
+  assert.ok(temporary)
+  assert.equal(created.recorded, true)
+  const invited = await join('', '초대 손님', temporary)
+  assert.equal(invited.recorded, false)
+  assert.equal(invited.host, false)
+  assert.equal(invited.peers[0].id, created.id)
+  await leave(created, temporary)
+  await leave(invited, temporary)
+  await post('rooms/' + temporary, '', create, 404)
   const mine = await post('history', a)
   assert.equal(mine.items.length, 3)
   assert.equal(mine.items[0].roomId, temporary)

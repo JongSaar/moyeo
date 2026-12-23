@@ -11,7 +11,7 @@ const roomPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{1
 let meeting
 let noticeTimer
 const hostControls = setupHost(() => meeting, request, leave)
-const getAccount = setupAccount(notice)
+const getAccount = setupAccount(notice, user => { if (!meeting) renderEntry(user) })
 const photos = setupPhotos(() => meeting, request, notice)
 const games = setupGames(async payload => {
   if (!meeting?.token) throw new Error('회의 연결을 확인해 주세요.')
@@ -31,14 +31,38 @@ function notice(text) {
   noticeTimer = setTimeout(() => { $('notice').hidden = true }, 5200)
 }
 
+function renderEntry(user) {
+  const params = new URLSearchParams(location.search)
+  const invited = roomPattern.test(params.get('room'))
+  const guestStart = !user && !invited
+  $('guest-start').hidden = !guestStart
+  $('join').hidden = guestStart
+  $('headline').textContent = invited ? '회의에 참여하기' : '바로 만나는 화상회의.'
+  $('intro-copy').textContent = invited ? '회의에 표시할 이름을 입력하세요.'
+    : guestStart ? '로그인해 회의를 열거나 초대 링크로 참여하세요.' : '회의를 열고 초대 링크를 공유하세요.'
+  $('join-button').textContent = invited ? '회의 입장 ↗' : '새 회의 시작 ↗'
+  $('invite-error').textContent = params.has('room') && !invited ? '초대 링크를 확인해 주세요.' : ''
+}
+
 function showLobby() {
-  const invited = roomPattern.test(new URLSearchParams(location.search).get('room'))
   $('lobby').hidden = false
   $('meeting').hidden = true
-  $('headline').textContent = invited ? '회의에 참여하기' : '바로 만나는 화상회의.'
-  $('intro-copy').textContent = invited ? '회의에 표시할 이름을 입력하세요.' : '회의를 열고 초대 링크를 공유하세요.'
-  $('join-button').textContent = invited ? '회의 입장 ↗' : '새 회의 시작 ↗'
+  renderEntry(getAccount())
   $('status').textContent = '화상회의'
+}
+
+$('invite-form').onsubmit = event => {
+  event.preventDefault()
+  const invite = new URL($('invite-input').value.trim())
+  const room = invite.searchParams.get('room')
+  if (invite.origin !== location.origin || invite.pathname !== '/' || !roomPattern.test(room)) {
+    $('invite-error').textContent = '이 모여 서버에서 발급한 초대 링크를 입력해 주세요.'
+    return
+  }
+  history.replaceState(null, '', '/?room=' + room)
+  $('invite-input').value = ''
+  renderEntry(getAccount())
+  $('name').focus()
 }
 
 function tile(profile, local = false) {
@@ -88,7 +112,7 @@ function updateTile(view, profile) {
 }
 
 function request(session, payload, keepalive = false) {
-  const endpoint = ['join', 'manage'].includes(payload.type) ? '/api/auth/rooms/' + session.room : session.endpoint
+  const endpoint = ['join', 'manage'].includes(payload.type) ? '/api/auth/rooms/' + (session.room || 'new') : session.endpoint
   return fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -113,12 +137,22 @@ async function listen(session) {
         session.password = undefined
         const response = await request(session, payload)
         const welcome = await response.json()
+        if (welcome.type === 'welcome') {
+          session.room = welcome.roomId
+          session.endpoint = '/api/rooms/' + session.room
+        }
         if (meeting !== session) {
           if (welcome.type === 'welcome') {
             request({ ...session, id: welcome.id, token: welcome.token }, { type: 'leave' }, true).catch(() => {})
           } else if (welcome.ticket) {
             request(session, { type: 'join', ticket: welcome.ticket, cancel: true }, true).catch(() => {})
           }
+          return
+        }
+        if (welcome.code === 'login_required') {
+          leave()
+          $('login').click()
+          $('auth-error').textContent = welcome.error
           return
         }
         if (response.status === 401) {
@@ -575,7 +609,7 @@ function leave() {
   $('join-button').disabled = false
   if (session.token && !document.hidden) history.replaceState(null, '', location.pathname)
   showLobby()
-  $('name').focus()
+  $($('join').hidden ? 'invite-input' : 'name').focus()
 }
 
 $('play-audio').addEventListener('click', () => {
@@ -594,11 +628,14 @@ $('join').addEventListener('submit', event => {
     return
   }
   const currentRoom = event.submitter?.dataset.room || new URLSearchParams(location.search).get('room')
-  const room = roomPattern.test(currentRoom) ? currentRoom : crypto.randomUUID()
-  const endpoint = '/api/rooms/' + room
+  const room = roomPattern.test(currentRoom) ? currentRoom : null
   const user = getAccount()
+  if (!room && !user) {
+    $('login').click()
+    return
+  }
   const session = {
-    room, endpoint, name, signedIn: !!user, peers: new Map(), avatar: user?.avatar,
+    room, name, signedIn: !!user, peers: new Map(), avatar: user?.avatar,
     backgroundSource: user?.background || '', skinSmoothing: user?.skinSmoothing ?? false,
     skinStrength: user?.skinStrength ?? 35,
   }

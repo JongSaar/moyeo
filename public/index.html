@@ -89,7 +89,16 @@
       <span class="eyebrow">MOYEO MEET</span>
       <h1 id="headline">바로 만나는<br>화상회의<span>.</span></h1>
       <p id="intro-copy">회의를 열고 초대 링크를 공유하세요.</p>
-      <form id="join">
+      <div id="guest-start" hidden>
+        <button id="start-login" class="primary" aria-haspopup="dialog">로그인하고 회의 시작하기 <span aria-hidden="true">↗</span></button>
+        <form id="invite-form">
+          <label for="invite-input">초대 링크로 참여하기</label>
+          <div><input id="invite-input" type="url" placeholder="초대 링크를 붙여넣으세요" required>
+            <button>참여</button></div>
+          <small id="invite-error" role="alert"></small>
+        </form>
+      </div>
+      <form id="join" hidden>
         <label for="name">표시 이름</label>
         <input id="name" maxlength="30" placeholder="이름을 입력하세요" required autocomplete="nickname">
         <button class="primary" id="join-button">새 회의 시작 <span aria-hidden="true">↗</span></button>
@@ -117,7 +126,7 @@
         <p id="room-info" role="status"></p>
         <button id="room-retry" hidden>다시 불러오기</button>
       </section>
-      <p id="guest-hint">표시 이름만으로도 회의에 참여할 수 있어요.</p>
+      <p id="guest-hint">초대받은 회의는 로그인 없이 참여할 수 있어요.</p>
     </section>
     <aside class="preview" aria-label="입장 전 화면">
       <div class="portrait"><span id="initial"></span></div>

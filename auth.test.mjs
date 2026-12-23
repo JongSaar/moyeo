@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import pg from 'pg'
 import { adminDB } from './db/config.mjs'
 
-test('회원가입, 로그인 유지, 로그아웃, 세션 만료와 비회원 입장', {
+test('회원가입, 로그인 유지, 로그아웃, 세션 만료와 비회원 개설 차단', {
   skip: process.env.TEST_AUTH_DB !== '1',
   timeout: 30000,
 }, async t => {
@@ -72,5 +72,9 @@ test('회원가입, 로그인 유지, 로그아웃, 세션 만료와 비회원 �
   const response = await fetch(base + '/api/rooms/' + randomUUID(), {
     method: 'POST', body: JSON.stringify({ type: 'join', name: '손님' }),
   })
-  assert.equal((await response.json()).type, 'welcome')
+  assert.equal(response.status, 404)
+  for (const token of ['', cookie, login.cookie.split(';')[0]]) {
+    const result = await auth('rooms/new', 401, { type: 'join', name: '손님', host: true }, token)
+    assert.equal(result.body.code, 'login_required')
+  }
 })

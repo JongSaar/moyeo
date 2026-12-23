@@ -265,3 +265,12 @@ body:has(#meeting[hidden]) #status,body:has(#lobby[hidden]) #account{display:non
 #host-panel button{padding:.5rem .7rem;font-size:.9rem}
 #host-error{color:#ffaba5}
 #host-end{width:100%}
+
+#guest-start{margin-top:2.25rem;max-width:360px}
+#start-login{width:100%}
+#invite-form{display:grid;gap:.6rem;margin-top:1.5rem;border-top:1px solid var(--line);padding-top:1.2rem}
+#invite-form label{font-weight:700;font-size:.9rem}
+#invite-form div{display:flex;gap:.5rem}
+#invite-input{flex:1}
+#invite-error{color:#ffaba5}
+#invite-error:empty{display:none}

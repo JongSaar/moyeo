@@ -120,11 +120,13 @@ const server = createServer(async (req, res) => {
       return await serveAuth(req, res, url.pathname.slice('/api/auth/'.length), readJson, json)
     }
     if (url.pathname === '/api/transcripts') return await serveTranscript(req, res, json)
-    const roomId = /^\/api\/(?:auth\/)?rooms\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(url.pathname)?.[1]
+    const creating = url.pathname === '/api/auth/rooms/new'
+    const roomId = creating ? randomUUID() : /^\/api\/(?:auth\/)?rooms\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(url.pathname)?.[1]
     if (!roomId) return json(res, 404, { error: '페이지를 찾을 수 없습니다.' })
 
     if (req.method !== 'POST') return json(res, 405, { error: '지원하지 않는 요청입니다.' })
     const data = await readJson(req)
+    if (creating && (data?.type !== 'join' || data.ticket)) return json(res, 400, { error: '잘못된 개설 요청입니다.' })
     if (data?.type === 'join') {
       if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') {
         return json(res, 403, { error: '같은 사이트에서 입장해 주세요.' })
@@ -135,7 +137,16 @@ const server = createServer(async (req, res) => {
       })
       if (access.status) return json(res, access.status, access)
       const { context, name, host } = access
-      const room = rooms.get(roomId) || new Map()
+      if (creating && !context.userId) {
+        return json(res, 401, { code: 'login_required', error: '새 회의를 시작하려면 로그인해 주세요.' })
+      }
+      // Only a server-issued creation request can open a new temporary room.
+      // A personal room already exists even when its owner is offline.
+      const existing = rooms.get(roomId)
+      if (!creating && !existing && !context.personal && !(context.userId && context.known)) {
+        return json(res, 404, { error: '종료된 회의이거나 유효하지 않은 초대 링크예요.' })
+      }
+      const room = existing || new Map()
       const previous = room.get(data.previous?.id)
       if (previous && previous.token === data.previous.token) {
         removeMember(roomId, room, previous.id)
@@ -151,7 +162,7 @@ const server = createServer(async (req, res) => {
       room.set(id, member)
       broadcast(room, { type: 'join', profile: { ...profile, avatar } }, id)
       const recorded = await enter(roomId, room, member, context.userId)
-      return json(res, 200, { type: 'welcome', id, token, roomName: context.roomName,
+      return json(res, 200, { type: 'welcome', id, token, roomId, roomName: context.roomName,
         host, waiting: host ? waiting(roomId).length : undefined, recorded: !!recorded, iceServers, peers, booth: invitation(room), games: gameSnapshot(roomGames.get(room) ?? {}) })
     }
 
