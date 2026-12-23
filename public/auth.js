@@ -1,8 +1,9 @@
+import { setupRooms } from './rooms.js'
 import { setupProfile, paintAvatar } from './profile.js'
 
 const $ = id => document.getElementById(id)
 
-async function request(action, data) {
+async function api(action, data) {
   const response = await fetch('/api/auth/' + action, {
     method: data ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json' },
@@ -11,10 +12,15 @@ async function request(action, data) {
   }).catch(() => { throw new Error('회원 서비스에 연결하지 못했어요.') })
   const result = await response.json()
   if (!response.ok) throw new Error(result.error)
-  return result.user
+  return result
+}
+
+async function request(action, data) {
+  return (await api(action, data)).user
 }
 
 export function setupAccount(notice) {
+  const rooms = setupRooms(api, notice)
   const dialog = $('auth')
   const form = $('auth-form')
   let register = false, busy = false, version = 0, previousName = ''
@@ -32,6 +38,7 @@ export function setupAccount(notice) {
   $('name').addEventListener('input', updateInitial)
 
   function showUser(user, explicit = false) {
+    if (currentUser?.email !== user?.email) rooms.account(user)
     currentUser = user
     $('login').hidden = $('register').hidden = $('guest-hint').hidden = !!user
     $('my-page').hidden = $('logout').hidden = !user

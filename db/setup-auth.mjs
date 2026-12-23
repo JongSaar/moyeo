@@ -21,6 +21,9 @@ try {
     GRANT SELECT, INSERT ON users TO ${role};
     GRANT UPDATE (display_name, avatar_key) ON users TO ${role};
     GRANT SELECT, INSERT, UPDATE (background_key, skin_smoothing, skin_strength) ON user_settings TO ${role};
+    GRANT SELECT, INSERT, UPDATE (name, password_hash, approval_required) ON rooms TO ${role};
+    GRANT SELECT, INSERT, UPDATE (ended_at) ON meetings TO ${role};
+    GRANT SELECT, INSERT, UPDATE (left_at) ON meeting_participants TO ${role};
     GRANT SELECT, INSERT, DELETE ON sessions TO ${role};
   `)
   await client.query('COMMIT')

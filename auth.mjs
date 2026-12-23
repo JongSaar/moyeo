@@ -1,11 +1,10 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import pg from 'pg'
+import { pool } from './db/pool.mjs'
+import { historyFor, memberId, personalRoom } from './meetings.mjs'
 import { backgrounds, validAvatar } from './public/profile-options.js'
 import { appDB } from './db/config.mjs'
 
-const pool = new pg.Pool({ ...appDB, max: 5, allowExitOnIdle: true })
-pool.on('error', err => console.error('인증 DB 연결 오류', err.code))
 const derive = promisify(scrypt)
 const ttl = 7 * 86400
 const digest = token => createHash('sha256').update(token).digest('hex')
@@ -30,19 +29,32 @@ async function passwordKey(password, salt) {
   return derive(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 })
 }
 
+async function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex')
+  const key = await passwordKey(password, salt)
+  return 'scrypt-v1:' + salt + ':' + key.toString('hex')
+}
+
+async function matchesPassword(password, hash) {
+  const [version, salt, saved] = hash?.split(':') ?? []
+  const key = await passwordKey(password, salt || randomBytes(16).toString('hex'))
+  return version === 'scrypt-v1' && /^[a-f0-9]{128}$/.test(saved) &&
+    timingSafeEqual(key, Buffer.from(saved, 'hex'))
+}
+
+export async function checkRoomPassword(password, hash, address) {
+  if (typeof password !== 'string' || !password || password.length > 128) return 401
+  if (limited('room:' + address)) return 429
+  busy++
+  try { return await matchesPassword(password, hash) ? 200 : 401 }
+  finally { busy-- }
+}
+
 async function authenticate(email, password, displayName) {
-  if (displayName) {
-    const salt = randomBytes(16).toString('hex')
-    const key = await passwordKey(password, salt)
-    const hash = 'scrypt-v1:' + salt + ':' + key.toString('hex')
-    return { email, displayName, hash }
-  }
+  if (displayName) return { email, displayName, hash: await hashPassword(password) }
   const { rows: [user] } = await pool.query(
     'SELECT id, email, display_name AS "displayName", password_hash FROM users WHERE lower(email) = $1', [email])
-  const [version, salt, saved] = user?.password_hash.split(':') ?? []
-  const key = await passwordKey(password, salt || randomBytes(16).toString('hex'))
-  if (version !== 'scrypt-v1' || !/^[a-f0-9]{128}$/.test(saved) ||
-      !timingSafeEqual(key, Buffer.from(saved, 'hex'))) return null
+  if (!await matchesPassword(password, user?.password_hash)) return null
   return { id: user.id, email: user.email, displayName: user.displayName }
 }
 
@@ -112,10 +124,14 @@ async function saveProfile(hash, data, fail, res, json) {
   return json(res, 200, { user: result.rows[0] })
 }
 
+export function sessionHash(req) {
+  const token = /(?:^|;\s*)moyeo_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1]
+  return token ? digest(token) : null
+}
+
 export async function serveAuth(req, res, action, readJson, json) {
   const fail = (code, error) => json(res, code, { error })
-  const token = /(?:^|;\s*)moyeo_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1]
-  const previous = token ? digest(token) : null
+  const previous = sessionHash(req)
   const secure = req.socket.encrypted || req.headers.origin?.startsWith('https://')
   function cookie(value) {
     res.setHeader('Set-Cookie', 'moyeo_session=' + value + '; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=' +
@@ -128,7 +144,7 @@ export async function serveAuth(req, res, action, readJson, json) {
       if (!result.rowCount) cookie('')
       return json(res, 200, { user: result.rows[0] ?? null })
     }
-    if (!['login', 'register', 'logout', 'profile'].includes(action)) return fail(404, '잘못된 요청입니다.')
+    if (!['login', 'register', 'logout', 'profile', 'room', 'history'].includes(action)) return fail(404, '잘못된 요청입니다.')
     if (req.method !== 'POST') return fail(405, 'POST 요청이 필요합니다.')
     if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') {
       return fail(403, '같은 사이트에서 요청해 주세요.')
@@ -140,6 +156,32 @@ export async function serveAuth(req, res, action, readJson, json) {
       return json(res, 200, { user: null })
     }
     const data = await readJson(req).catch(() => null)
+    if (action === 'room' || action === 'history') {
+      const userId = await memberId(previous, data?.email)
+      if (!userId) return fail(401, '로그인 후 이용해 주세요.')
+      if (!data || typeof data !== 'object') return fail(400, '잘못된 요청입니다.')
+      if (action === 'history') {
+        const offset = data.offset ?? 0
+        if (!Number.isSafeInteger(offset) || offset < 0) return fail(400, '잘못된 페이지입니다.')
+        return json(res, 200, await historyFor(userId, offset))
+      }
+      if (data.name !== undefined && (typeof data.name !== 'string' || !data.name.trim() ||
+          data.name.trim().length > 40 || /[\x00-\x1f]/.test(data.name))) {
+        return fail(400, '회의실 이름은 1~40자로 입력해 주세요.')
+      }
+      if (data.approval !== undefined && typeof data.approval !== 'boolean') return fail(400, '승인 설정을 확인해 주세요.')
+      let hash
+      if (data.password === null) hash = null
+      else if (data.password !== undefined) {
+        if (typeof data.password !== 'string' || data.password.trim().length < 6 || data.password.length > 128) {
+          return fail(400, '회의실 비밀번호는 6~128자로 입력해 주세요.')
+        }
+        if (limited('room:' + req.socket.remoteAddress)) return fail(429, '잠시 후 다시 시도해 주세요.')
+        busy++
+        try { hash = await hashPassword(data.password) } finally { busy-- }
+      }
+      return json(res, 200, { room: await personalRoom(userId, data.name?.trim(), data.approval, hash) })
+    }
     if (action === 'profile') return await saveProfile(previous, data, fail, res, json)
     const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : ''
     const password = data?.password

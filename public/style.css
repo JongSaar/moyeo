@@ -227,3 +227,41 @@ body:has(#meeting[hidden]) #status,body:has(#lobby[hidden]) #account{display:non
   #profile-avatar{width:62px}
   #account button{padding:.5rem .65rem}
 }
+
+#personal-room{max-width:340px;margin-top:1.25rem;border-top:1px solid var(--line);padding-top:1rem}
+.room-line,#room-form,#profile-nav{display:flex;align-items:center;gap:.5rem}
+.room-line{justify-content:space-between}
+#personal-title,#meeting-title{overflow-wrap:anywhere}
+#personal-room button,#profile-nav button,#history-more{font-size:.87rem;padding:.55rem .75rem;white-space:nowrap}
+#personal-room #room-edit{border:none;background:transparent;color:#c4b3ff;padding-right:0}
+#room-name,#room-enter{flex:1}
+#room-enter{color:var(--accent);border-color:#839855}
+#room-actions,#room-form,#room-link{margin-top:.6rem;width:100%}
+#room-info{font-size:.8rem;line-height:1.55;margin:.65rem 0;word-break:keep-all}
+#profile-nav{margin-bottom:1rem;border-bottom:1px solid var(--line);padding-bottom:.8rem}
+#profile-nav button{flex:1}
+#history-list{padding:0;margin:0;list-style:none}
+#history-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.25rem .5rem;padding:.9rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#history-list a{color:inherit;text-decoration:none;font-weight:700}
+#history-list a:hover{color:var(--accent)}
+#history-list small{grid-column:1/-1;color:var(--muted)}
+#history-list span{color:var(--accent);font-size:.82rem}
+#history-more{width:100%}
+#history-status:empty{display:none}
+.intro h1{word-break:keep-all;overflow-wrap:anywhere}
+
+#room-form{display:grid;gap:.7rem;font-size:.9rem}
+#room-form input[type=checkbox]{accent-color:var(--accent)}
+#room-name,#room-password{width:100%}
+#room-name{margin-top:.4rem}
+#room-form small,.meeting-dialog p,#host-waiting{color:var(--muted)}
+.meeting-dialog{width:min(430px,94vw);max-height:92dvh;padding:1.5rem;background:#191a24;color:inherit;border:1px solid #464657;border-radius:22px}
+.meeting-dialog::backdrop{background:#090910ce;backdrop-filter:blur(5px)}
+.meeting-dialog h2{margin:.3rem 0}
+.meeting-dialog h3{font-size:.95rem;border-top:1px solid var(--line);margin:1rem 0 .5rem;padding-top:.9rem}
+#gate-password{width:100%;margin-bottom:1rem}
+#host-waiting>div,#host-members>div{display:flex;align-items:center;gap:.4rem;min-height:42px;margin:.25rem 0;color:#f4f1f7}
+#host-panel span{flex:1;min-width:0;overflow-wrap:anywhere}
+#host-panel button{padding:.5rem .7rem;font-size:.9rem}
+#host-error{color:#ffaba5}
+#host-end{width:100%}

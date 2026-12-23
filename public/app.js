@@ -1,15 +1,16 @@
 import { showRecorder, startRecording, stopRecording, syncRecording } from './recording.js'
 import { paintAvatar } from './profile.js'
+import { setupHost } from './host.js'
 import { setupAccount } from './auth.js'
 import { setupPhotos } from './photos.js'
 import { setupGames } from './games.js'
 import { cameraEffectTrack } from './background.js'
 
 const $ = id => document.getElementById(id)
-const roomPattern = /^[a-f0-9-]{36}$/
-const queryRoom = new URLSearchParams(location.search).get('room')
+const roomPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 let meeting
 let noticeTimer
+const hostControls = setupHost(() => meeting, request, leave)
 const getAccount = setupAccount(notice)
 const photos = setupPhotos(() => meeting, request, notice)
 const games = setupGames(async payload => {
@@ -72,7 +73,7 @@ function tile(profile, local = false) {
 function updateTile(view, profile) {
   view.hasAudio = !!profile.audio
   if (!view.hasAudio) setSpeaking(view, false)
-  view.label.textContent = profile.name + (view.local ? ' (나)' : '') +
+  view.label.textContent = profile.name + (profile.host ? ' · 방장' : '') + (view.local ? ' (나)' : '') +
     (profile.audio ? '' : ' · 음소거') + (profile.sharing ? ' · 화면 공유' : '')
   view.video.classList.toggle('audio-only', !profile.video)
   view.video.classList.toggle('sharing', profile.sharing)
@@ -87,7 +88,8 @@ function updateTile(view, profile) {
 }
 
 function request(session, payload, keepalive = false) {
-  return fetch(session.endpoint, {
+  const endpoint = ['join', 'manage'].includes(payload.type) ? '/api/auth/rooms/' + session.room : session.endpoint
+  return fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...payload, id: session.id, token: session.token }),
@@ -106,29 +108,48 @@ async function listen(session) {
   while (meeting === session) {
     try {
       if (!session.token) {
-        const response = await request(session, { type: 'join', name: session.name, avatar: session.avatar, previous: session.previous })
-        if (response.status === 409) {
-          await handle(session, { type: 'full' })
-          return
-        }
-        if (!response.ok) throw new Error('입장하지 못했습니다.')
+        const payload = session.ticket ? { type: 'join', ticket: session.ticket }
+          : { type: 'join', name: session.name, avatar: session.avatar, previous: session.previous, password: session.password }
+        session.password = undefined
+        const response = await request(session, payload)
         const welcome = await response.json()
         if (meeting !== session) {
-          request({ ...session, id: welcome.id, token: welcome.token }, { type: 'leave' }, true).catch(() => {})
+          if (welcome.type === 'welcome') {
+            request({ ...session, id: welcome.id, token: welcome.token }, { type: 'leave' }, true).catch(() => {})
+          } else if (welcome.ticket) {
+            request(session, { type: 'join', ticket: welcome.ticket, cancel: true }, true).catch(() => {})
+          }
           return
         }
+        if (response.status === 401) {
+          await hostControls.password(session, welcome.error)
+          continue
+        }
+        if (response.status === 202) {
+          if (!session.ticket) hostControls.waiting()
+          session.ticket = welcome.ticket
+          await new Promise(resolve => setTimeout(resolve, 1000))
+          continue
+        }
+        if (!response.ok) {
+          leave()
+          notice(welcome.error || '입장하지 못했습니다.')
+          return
+        }
+        session.ticket = null
         await handle(session, welcome)
       } else {
         const before = performance.now()
         const response = await request(session, { type: 'poll' })
         session.clockOffset = Number(response.headers.get('X-Room-Time')) - (before + performance.now()) / 2
         if (meeting !== session) return
-        if (response.status === 403) {
-          stopRecording(session, request, notice)
-          photos.reset()
-          session.token = null
-          for (const id of session.peers.keys()) removePeer(session, id)
-          continue
+        if (response.status === 403 || response.status === 410) {
+          const result = await response.json()
+          if (meeting === session) {
+            leave()
+            notice(result.error)
+          }
+          return
         }
         if (!response.ok) throw new Error('연결을 확인해 주세요.')
         $('status').textContent = '회의 연결됨'
@@ -326,7 +347,7 @@ async function publishMedia(session) {
   if (meeting !== session) return
   syncRecording(session)
   const { audio, video } = tracks(session)
-  const state = { name: session.name, audio: !!audio, video: !!video, sharing: !!session.screen }
+  const state = { name: session.name, host: session.host, audio: !!audio, video: !!video, sharing: !!session.screen }
   session.self.video.srcObject = video ? new MediaStream([video]) : null
   updateTile(session.self, state)
   for (const [id, active, on, off] of [
@@ -452,13 +473,18 @@ function addMessage(message) {
 async function handle(session, message) {
   switch (message.type) {
     case 'welcome': {
+      $('meeting-title').textContent = message.roomName || '화상회의'
+      if (session.signedIn && !message.recorded) notice('로그인 또는 DB 연결을 확인해 주세요. 이번 참여는 기록되지 않았어요.')
       session.id = message.id
       session.token = message.token
+      session.host = message.host
+      hostControls.admitted()
       session.previous = undefined
       session.iceServers = message.iceServers
-      const profiles = [{ id: session.id, name: session.name }, ...message.peers]
+      const profiles = [{ id: session.id, name: session.name, host: session.host }, ...message.peers]
       session.gamePlayers = new Map(profiles.map(profile => [profile.id, profile]))
       games.players([...session.gamePlayers.values()], session.id)
+      hostControls.refresh(message.waiting ?? 0)
       games.update(message.games ?? {})
       photos.update(message.booth)
       $('status').textContent = '회의 연결됨'
@@ -479,11 +505,16 @@ async function handle(session, message) {
       session.gamePlayers.set(message.profile.id, message.profile)
       games.players([...session.gamePlayers.values()], session.id)
       createPeer(session, message.profile)
+      hostControls.refresh()
       break
     case 'leave':
       session.gamePlayers.delete(message.id)
       games.players([...session.gamePlayers.values()], session.id)
       removePeer(session, message.id)
+      hostControls.refresh()
+      break
+    case 'waiting':
+      hostControls.refresh(message.count)
       break
     case 'photo':
       photos.update(message.booth, message.result)
@@ -505,10 +536,6 @@ async function handle(session, message) {
     case 'chat':
       addMessage(message)
       break
-    case 'full':
-      leave()
-      notice('회의가 가득 찼습니다. 최대 6명이 참여할 수 있습니다.')
-      break
   }
 }
 
@@ -517,6 +544,7 @@ function leave() {
   if (!session) return
   stopRecording(session, request, notice)
   meeting = null
+  hostControls.reset(session)
   resetCameraEffect(session)
   $('background-panel').hidden = true
   $('background-toggle').setAttribute('aria-expanded', 'false')
@@ -545,6 +573,7 @@ function leave() {
   $('chat-toggle').setAttribute('aria-expanded', 'false')
   $('invite-url').hidden = true
   $('join-button').disabled = false
+  if (session.token && !document.hidden) history.replaceState(null, '', location.pathname)
   showLobby()
   $('name').focus()
 }
@@ -564,12 +593,12 @@ $('join').addEventListener('submit', event => {
     notice('회의에 참여하려면 localhost 또는 HTTPS를 지원하는 브라우저에서 열어 주세요.')
     return
   }
-  const currentRoom = new URLSearchParams(location.search).get('room') || queryRoom
+  const currentRoom = event.submitter?.dataset.room || new URLSearchParams(location.search).get('room')
   const room = roomPattern.test(currentRoom) ? currentRoom : crypto.randomUUID()
   const endpoint = '/api/rooms/' + room
   const user = getAccount()
   const session = {
-    room, endpoint, name, peers: new Map(), avatar: user?.avatar,
+    room, endpoint, name, signedIn: !!user, peers: new Map(), avatar: user?.avatar,
     backgroundSource: user?.background || '', skinSmoothing: user?.skinSmoothing ?? false,
     skinStrength: user?.skinStrength ?? 35,
   }
